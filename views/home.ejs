@@ -28,6 +28,12 @@
 
         </div>
 
+        <% if (typeof dbError !== "undefined" && dbError) { %>
+            <div class="alert alert-warning" role="alert">
+                <strong>Database not connected:</strong> <%= dbError %>
+            </div>
+        <% } %>
+
 
         <!-- Search & Filter Form -->
         <form action="/" method="GET">

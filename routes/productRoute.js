@@ -10,21 +10,25 @@ const Product = require("../model/productModel");
 // Import Validation Methods
 const { body, validationResult } = require("express-validator");
 
-
 // Home Page - Display Products
 router.get("/", async (req, res) => {
+    const search = req.query.search || "";
+    const category = req.query.category || "";
+    const sort = req.query.sort || "";
+
+    if (req.dbError) {
+        return res.status(200).render("home", {
+            products: [],
+            search,
+            category,
+            sort,
+            dbError: req.dbError
+        });
+    }
 
     try {
-
-        // Get search, category and sort values from URL
-        const search = req.query.search || "";
-        const category = req.query.category || "";
-        const sort = req.query.sort || "";
-
-        // Create filter object
         let filter = {};
 
-        // Search by Product Name
         if (search) {
             filter.productName = {
                 $regex: search,
@@ -32,7 +36,6 @@ router.get("/", async (req, res) => {
             };
         }
 
-        // Search by Category
         if (category) {
             filter.category = {
                 $regex: category,
@@ -40,159 +43,126 @@ router.get("/", async (req, res) => {
             };
         }
 
-        // Fetch Products
         let query = Product.find(filter);
 
-        // Sort Price Low to High
         if (sort === "low") {
             query = query.sort({ price: 1 });
         }
 
-        // Sort Price High to Low
         if (sort === "high") {
             query = query.sort({ price: -1 });
         }
 
-        // Get Products
         const products = await query;
 
-
-         // Pass products and search values to EJS
-        res.render("home", {
+        return res.render("home", {
             products,
             search,
             category,
-            sort
+            sort,
+            dbError: null
         });
-        
-        
-
     } catch (err) {
-
-        console.log(err);
-
+        console.error(err);
+        return res.status(503).render("home", {
+            products: [],
+            search,
+            category,
+            sort,
+            dbError: "Database temporarily unavailable. Please try again later."
+        });
     }
-
 });
-
 
 // Add Product Page
 router.get("/add", (req, res) => {
-
-    // Open Add Product Form
     res.render("addProduct", {
         errors: [],
         oldData: {}
     });
-
 });
-
 
 // Insert Product
 router.post(
-
     "/insert",
-
-    // Validation Rules
     [
-
-        body("productName")
-            .notEmpty()
-            .withMessage("Product Name is required"),
-
+        body("productName").notEmpty().withMessage("Product Name is required"),
         body("price")
             .notEmpty()
             .withMessage("Price is required")
             .isNumeric()
             .withMessage("Price must be a number"),
-
-        body("category")
-            .notEmpty()
-            .withMessage("Category is required"),
-
-        body("productId")
-            .notEmpty()
-            .withMessage("Product ID is required")
-
+        body("category").notEmpty().withMessage("Category is required"),
+        body("productId").notEmpty().withMessage("Product ID is required")
     ],
-
     async (req, res) => {
-
-        // Check Validation Errors
         const errors = validationResult(req);
 
-        // If Validation Fails
         if (!errors.isEmpty()) {
-
             return res.render("addProduct", {
                 errors: errors.array(),
                 oldData: req.body
             });
-
         }
 
-        // Save Product
-        await Product.create(req.body);
+        if (req.dbError) {
+            return res.status(503).render("addProduct", {
+                errors: [{ msg: req.dbError }],
+                oldData: req.body
+            });
+        }
 
-        // Redirect to Home Page
-        res.redirect("/");
-
+        try {
+            await Product.create(req.body);
+            return res.redirect("/");
+        } catch (err) {
+            console.error(err);
+            return res.status(503).render("addProduct", {
+                errors: [{ msg: "Failed to save product. Database unavailable." }],
+                oldData: req.body
+            });
+        }
     }
-
 );
-
 
 // Edit Product Page
 router.get("/edit/:id", async (req, res) => {
+    if (req.dbError) {
+        return res.status(503).send(req.dbError);
+    }
 
-    // Find Product by ID
-    const product = await Product.findById(req.params.id);
-
-    // Open Edit Page
-    res.render("editProduct", {
-        product,
-        errors: []
-    });
-
+    try {
+        const product = await Product.findById(req.params.id);
+        if (!product) {
+            return res.status(404).send("Product not found");
+        }
+        return res.render("editProduct", {
+            product,
+            errors: []
+        });
+    } catch (err) {
+        console.error(err);
+        return res.status(400).send("Invalid product ID or database unavailable.");
+    }
 });
-
 
 // Update Product
 router.post(
-
     "/update/:id",
-
-    // Validation Rules
     [
-
-        body("productName")
-            .notEmpty()
-            .withMessage("Product Name is required"),
-
+        body("productName").notEmpty().withMessage("Product Name is required"),
         body("price")
             .notEmpty()
             .withMessage("Price is required")
             .isNumeric()
             .withMessage("Price must be numeric"),
-
-        body("category")
-            .notEmpty()
-            .withMessage("Category is required"),
-
-        body("productId")
-            .notEmpty()
-            .withMessage("Product ID is required")
-
+        body("category").notEmpty().withMessage("Category is required"),
+        body("productId").notEmpty().withMessage("Product ID is required")
     ],
-
     async (req, res) => {
-
-        // Check Validation Errors
         const errors = validationResult(req);
 
-        // If Validation Fails
         if (!errors.isEmpty()) {
-
             return res.render("editProduct", {
                 product: {
                     _id: req.params.id,
@@ -200,31 +170,47 @@ router.post(
                 },
                 errors: errors.array()
             });
-
         }
 
-        // Update Product
-        await Product.findByIdAndUpdate(req.params.id, req.body);
+        if (req.dbError) {
+            return res.status(503).render("editProduct", {
+                product: {
+                    _id: req.params.id,
+                    ...req.body
+                },
+                errors: [{ msg: req.dbError }]
+            });
+        }
 
-        // Redirect to Home Page
-        res.redirect("/");
-
+        try {
+            await Product.findByIdAndUpdate(req.params.id, req.body);
+            return res.redirect("/");
+        } catch (err) {
+            console.error(err);
+            return res.status(503).render("editProduct", {
+                product: {
+                    _id: req.params.id,
+                    ...req.body
+                },
+                errors: [{ msg: "Failed to update product. Database unavailable." }]
+            });
+        }
     }
-
 );
-
 
 // Delete Product
 router.get("/delete/:id", async (req, res) => {
+    if (req.dbError) {
+        return res.status(503).send(req.dbError);
+    }
 
-    // Delete Product by ID
-    await Product.findByIdAndDelete(req.params.id);
-
-    // Redirect to Home Page
-    res.redirect("/");
-
+    try {
+        await Product.findByIdAndDelete(req.params.id);
+        return res.redirect("/");
+    } catch (err) {
+        console.error(err);
+        return res.status(503).send("Failed to delete product. Database unavailable.");
+    }
 });
 
-
-// Export Router
 module.exports = router;
